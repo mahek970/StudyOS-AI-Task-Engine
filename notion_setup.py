@@ -7,7 +7,7 @@ from notion_client import Client
 load_dotenv()
 
 notion = Client(auth=os.getenv("NOTION_API_KEY"))
-database_id = os.getenv("NOTION_DB_ID")
+database_id = os.getenv("NOTION_DB_ID") or os.getenv("NOTION_DATABASE_ID")
 
 
 def sanitize_select_option(value):

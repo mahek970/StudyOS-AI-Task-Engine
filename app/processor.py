@@ -3,10 +3,30 @@ import base64
 import os
 import re
 
-from pdf_parser import extract_text_from_pdf
-
 from .ai_extractor import extract_assignments_ai
 from .notion_service import send_to_notion
+from pdf_parser import extract_text_from_pdf
+
+
+def decode_base64url(data):
+    if not data:
+        return ""
+
+    padded = data + "=" * (-len(data) % 4)
+    decoded = base64.urlsafe_b64decode(padded)
+    return decoded.decode("utf-8", errors="replace")
+
+
+def html_to_text(text):
+    clean = re.sub(r"<[^>]+>", " ", text or "")
+    return re.sub(r"\s+", " ", clean).strip()
+
+
+def iter_message_parts(part):
+    yield part
+
+    for child in part.get("parts", []) or []:
+        yield from iter_message_parts(child)
 
 
 def resolve_relative_dates(text):
@@ -46,48 +66,61 @@ def parse_natural_date(text):
         text,
     )
 
-    if match:
-        day = int(match.group(1))
-        month_str = match.group(3)
-        month_map = {
-            "jan": 1, "january": 1,
-            "feb": 2, "february": 2,
-            "mar": 3, "march": 3,
-            "apr": 4, "april": 4,
-            "may": 5,
-            "jun": 6, "june": 6,
-            "jul": 7, "july": 7,
-            "aug": 8, "august": 8,
-            "sep": 9, "september": 9,
-            "oct": 10, "october": 10,
-            "nov": 11, "november": 11,
-            "dec": 12, "december": 12,
-        }
+    if not match:
+        return None
 
-        month = month_map[month_str]
-        year = datetime.now().year
-        return datetime(year, month, day).strftime("%Y-%m-%d")
+    day = int(match.group(1))
+    month_str = match.group(3)
 
-    return None
+    month_map = {
+        "jan": 1,
+        "january": 1,
+        "feb": 2,
+        "february": 2,
+        "mar": 3,
+        "march": 3,
+        "apr": 4,
+        "april": 4,
+        "may": 5,
+        "jun": 6,
+        "june": 6,
+        "jul": 7,
+        "july": 7,
+        "aug": 8,
+        "august": 8,
+        "sep": 9,
+        "september": 9,
+        "oct": 10,
+        "october": 10,
+        "nov": 11,
+        "november": 11,
+        "dec": 12,
+        "december": 12,
+    }
+
+    try:
+        return datetime(datetime.now().year, month_map[month_str], day).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
 
 
 def extract_time(text):
     text = (text or "").lower()
     match = re.search(r"(\d{1,2}:\d{2})\s*(am|pm)", text)
 
-    if match:
-        time_str = match.group(1)
-        am_pm = match.group(2)
-        hour, minute = map(int, time_str.split(":"))
+    if not match:
+        return None
 
-        if am_pm == "pm" and hour != 12:
-            hour += 12
-        if am_pm == "am" and hour == 12:
-            hour = 0
+    time_str = match.group(1)
+    am_pm = match.group(2)
+    hour, minute = map(int, time_str.split(":"))
 
-        return f"{hour:02d}:{minute:02d}:00"
+    if am_pm == "pm" and hour != 12:
+        hour += 12
+    if am_pm == "am" and hour == 12:
+        hour = 0
 
-    return "18:00:00"
+    return f"{hour:02d}:{minute:02d}:00"
 
 
 def process_pdf(filepath, email_body=""):
@@ -99,8 +132,10 @@ def process_pdf(filepath, email_body=""):
         assignments = []
 
     for assignment in assignments:
-        email_date = parse_natural_date(email_body)
+        if not isinstance(assignment, dict):
+            continue
 
+        email_date = parse_natural_date(email_body)
         if email_date:
             due_date = email_date
         else:
@@ -108,80 +143,79 @@ def process_pdf(filepath, email_body=""):
             if pdf_date:
                 due_date = pdf_date
             else:
-                relative_date = resolve_relative_dates(email_body)
-                if not relative_date:
-                    relative_date = resolve_relative_dates(pdf_text)
-
+                relative_date = resolve_relative_dates(email_body) or resolve_relative_dates(pdf_text)
                 if relative_date:
                     due_date = relative_date
                 else:
                     due_date = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d")
 
-        time = extract_time(email_body)
-        if not time:
-            time = extract_time(pdf_text)
-
+        time = extract_time(email_body) or extract_time(pdf_text) or "18:00:00"
         assignment["due_date"] = due_date
         assignment["time"] = time
 
     return assignments
 
 
-def process_email(service, msg):
-    print("\nProcessing email...\n")
+def summarize_assignment(assignment):
+    title = assignment.get("title", "Untitled Task")
+    due_date = assignment.get("due_date", "Unknown date")
+    time = assignment.get("time", "18:00:00")
+    subject = assignment.get("subject", "General")
+    return f"{title} | {subject} | {due_date} {time}"
 
-    msg_data = service.users().messages().get(
-        userId="me",
-        id=msg["id"],
-        format="full",
-    ).execute()
+
+def extract_email_body(payload, all_parts):
+    plain_text = ""
+    html_text = ""
+
+    if payload.get("body", {}).get("data") and not payload.get("parts"):
+        return decode_base64url(payload["body"]["data"])
+
+    for part in all_parts:
+        mime_type = part.get("mimeType")
+        body_data = part.get("body", {}).get("data")
+        if not body_data:
+            continue
+
+        decoded = decode_base64url(body_data)
+        if mime_type == "text/plain" and not plain_text:
+            plain_text = decoded.strip()
+        elif mime_type == "text/html" and not html_text:
+            html_text = html_to_text(decoded)
+
+        if plain_text:
+            break
+
+    return plain_text or html_text
+
+
+def process_email(service, msg):
+    msg_data = service.users().messages().get(userId="me", id=msg["id"]).execute()
 
     payload = msg_data["payload"]
     headers = payload.get("headers", [])
+    all_parts = list(iter_message_parts(payload))
 
     subject = "No Subject"
+
     for header in headers:
         if header.get("name") == "Subject":
             subject = header.get("value", "No Subject")
             break
 
-    def decode(data):
-        return base64.urlsafe_b64decode(data).decode("utf-8", errors="ignore")
+    email_body = extract_email_body(payload, all_parts)
 
-    def extract_body_from_part(part):
-        body_chunks = []
-        mime = part.get("mimeType", "")
-        data = part.get("body", {}).get("data")
-
-        if data:
-            decoded = decode(data)
-            if mime == "text/plain":
-                body_chunks.append(decoded)
-            elif mime == "text/html":
-                clean = re.sub(r"<[^>]+>", " ", decoded)
-                clean = re.sub(r"\s+", " ", clean).strip()
-                if clean:
-                    body_chunks.append(clean)
-
-        for child in part.get("parts", []):
-            child_text = extract_body_from_part(child)
-            if child_text:
-                body_chunks.append(child_text)
-
-        return "\n".join(chunk for chunk in body_chunks if chunk).strip()
-
-    email_body = extract_body_from_part(payload)
     os.makedirs("downloads", exist_ok=True)
 
-    for part in payload.get("parts", []):
-        filename = part.get("filename")
-        body = part.get("body", {})
+    if "parts" in payload:
+        for part in all_parts:
+            filename = part.get("filename")
+            body = part.get("body", {})
 
-        if filename and filename.lower().endswith(".pdf"):
-            attachment_id = body.get("attachmentId")
-            if attachment_id:
-                print(f"Email: {subject}")
-                print(f"Attachment: {filename}\n")
+            if filename and filename.lower().endswith(".pdf"):
+                attachment_id = body.get("attachmentId")
+                if not attachment_id:
+                    continue
 
                 attachment = service.users().messages().attachments().get(
                     userId="me",
@@ -189,11 +223,28 @@ def process_email(service, msg):
                     id=attachment_id,
                 ).execute()
 
-                file_data = base64.urlsafe_b64decode(attachment["data"])
+                file_data = base64.urlsafe_b64decode(
+                    attachment["data"] + "=" * (-len(attachment["data"]) % 4)
+                )
                 filepath = os.path.join("downloads", filename)
 
                 with open(filepath, "wb") as file_obj:
                     file_obj.write(file_data)
 
                 assignments = process_pdf(filepath, email_body)
+
+                for assignment in assignments:
+                    if isinstance(assignment, dict) and subject and not assignment.get("subject"):
+                        assignment["subject"] = subject
+
+                print(f"\nEmail: {subject}")
+                print(f"Attachment: {filename}")
+                print(f"Tasks found: {len(assignments)}")
+                for assignment in assignments:
+                    if isinstance(assignment, dict):
+                        print(f"- {summarize_assignment(assignment)}")
+
                 send_to_notion(assignments)
+                return len(assignments)
+
+    return 0

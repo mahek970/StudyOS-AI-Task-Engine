@@ -14,9 +14,14 @@ def main():
         logging.info("No new emails.")
         return
 
+    total_emails = 0
+    total_tasks = 0
+
     for msg in messages:
         try:
-            process_email(service, msg)
+            created_tasks = process_email(service, msg)
+            total_emails += 1
+            total_tasks += created_tasks
 
             # mark as read
             service.users().messages().modify(
@@ -27,6 +32,12 @@ def main():
 
         except Exception as e:
             logging.error(f"Error processing email: {e}")
+
+    logging.info(
+        "Run complete. Processed %s email(s) and created %s task(s).",
+        total_emails,
+        total_tasks,
+    )
 
 
 if __name__ == "__main__":

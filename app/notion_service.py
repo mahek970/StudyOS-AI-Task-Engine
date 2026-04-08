@@ -32,18 +32,31 @@ def get_all_tasks_debug():
 
 def send_to_notion(assignments):
     for assignment in assignments:
-        title = assignment["title"][:100]
+        if not isinstance(assignment, dict):
+            print(f"Skipping invalid assignment payload: {assignment}")
+            continue
+
+        raw_title = (assignment.get("title") or "").strip()
+        if not raw_title:
+            print(f"Skipping assignment with missing title: {assignment}")
+            continue
+
+        title = raw_title[:100]
         due_date = assignment.get("due_date")
         time = assignment.get("time", "18:00:00")
         subject = assignment.get("subject", "General")
 
-        create_task(
-            title=title,
-            due_date=due_date,
-            subject=subject,
-            description=assignment.get("description"),
-            priority=assignment.get("priority", "LOW"),
-        )
+        try:
+            create_task(
+                title=title,
+                due_date=due_date,
+                subject=subject,
+                description=assignment.get("description"),
+                priority=assignment.get("priority", "LOW"),
+            )
+        except Exception as error:
+            print(f"Notion: ERROR failed to create task '{title}': {error}")
+            continue
 
         print(f"Task created: {title}")
         if due_date:
