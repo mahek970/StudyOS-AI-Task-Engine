@@ -1,0 +1,10 @@
+Subject: Data Science Mini Project Phase 1
+
+Hi team,
+
+You have to submit the Phase 1 project update.
+Focus on dataset selection, problem statement, and initial EDA.
+The attached PDF contains the exact deliverables and deadline.
+
+Regards,
+Data Science Faculty

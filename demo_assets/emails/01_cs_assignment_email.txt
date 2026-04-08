@@ -1,0 +1,11 @@
+Subject: Computer Networks Assignment 3
+
+Hi,
+
+Please complete Assignment 3 on socket programming.
+
+Submit it on 15th April at 7:30 pm.
+The full problem statement and marking scheme are in the attached PDF.
+
+Thanks,
+Prof. Mehta

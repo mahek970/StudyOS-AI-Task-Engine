@@ -6,3 +6,10 @@ __pycache__/
 .venv/
 downloads/
 *.pyc
+*.pkl
+*.zip
+.DS_Store
+demo_assets/*.zip
+finaldemo_review_frames/
+tmp_whisper/
+.pytest_cache/
